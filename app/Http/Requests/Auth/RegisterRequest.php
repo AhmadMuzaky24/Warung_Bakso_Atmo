@@ -15,21 +15,43 @@ class RegisterRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        $normalized = PhoneNumber::normalize(is_string($this->phone) ? $this->phone : null);
+        $name = $this->input('name');
+        $phone = $this->input('phone');
+
+        $normalized = PhoneNumber::normalize(
+            is_string($phone) ? $phone : null
+        );
 
         $this->merge([
-            'name' => is_string($this->name) ? trim($this->name) : $this->name,
-            // Nilai asli dipertahankan kalau tidak valid, supaya rule yang melempar error (bukan "required").
-            'phone' => $normalized ?? $this->phone,
+            'name' => is_string($name) ? trim($name) : $name,
+
+            // Pertahankan nilai asli jika nomor HP tidak valid.
+            'phone' => $normalized ?? $phone,
         ]);
     }
 
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'max:255'],
-            'phone' => ['required', 'string', 'max:20', new ValidPhoneNumber, 'unique:users,phone'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+            ],
+            'phone' => [
+                'bail',
+                'required',
+                'string',
+                'max:20',
+                new ValidPhoneNumber,
+                'unique:users,phone',
+            ],
+            'password' => [
+                'required',
+                'string',
+                'min:8',
+                'confirmed',
+            ],
         ];
     }
 

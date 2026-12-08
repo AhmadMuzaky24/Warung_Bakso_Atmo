@@ -16,8 +16,13 @@ class EnsureUserRole
     ): Response {
         $user = $request->user();
 
+        // Pastikan pengguna sudah login.
+        if (! $user) {
+            return redirect()->route('login');
+        }
+
         // Pastikan akun masih aktif.
-        if (! $user || ! $user->is_active) {
+        if (! $user->is_active) {
             Auth::logout();
 
             $request->session()->invalidate();
