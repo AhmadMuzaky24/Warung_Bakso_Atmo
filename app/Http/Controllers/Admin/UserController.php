@@ -20,9 +20,10 @@ class UserController extends Controller
     public function index(Request $request): View
     {
         $search = $request->input('search');
+        $search = is_string($search) ? trim($search) : '';
 
         $users = User::query()
-            ->when($search, function ($query, $search) {
+            ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($query) use ($search) {
                     $query->where('name', 'like', "%{$search}%")
                         ->orWhere('email', 'like', "%{$search}%");
@@ -73,12 +74,7 @@ class UserController extends Controller
         $data = $request->validated();
 
         DB::transaction(function () use ($data, $user) {
-            // Lock active admin records before checking the last admin.
-            $activeAdmins = User::query()
-                ->where('role', 'admin')
-                ->where('is_active', true)
-                ->lockForUpdate()
-                ->get();
+            $activeAdminCount = $this->lockActiveAdmins();
 
             $targetUser = User::query()
                 ->lockForUpdate()
@@ -86,32 +82,39 @@ class UserController extends Controller
 
             $isSelf = $targetUser->id === auth()->id();
 
+            $newRole = $data['role'] ?? $targetUser->role;
+            $newStatus = (bool) (
+                $data['is_active'] ?? $targetUser->is_active
+            );
+
             // Prevent an administrator from removing their own admin access.
             if ($isSelf && (
-                $data['role'] !== 'admin'
-                || ! (bool) $data['is_active']
+                $newRole !== 'admin'
+                || ! $newStatus
             )) {
                 throw ValidationException::withMessages([
                     'role' => 'Anda tidak dapat mengubah role atau menonaktifkan akun sendiri.',
                 ]);
             }
 
+            // Check whether the target user is losing administrator access.
             $removingAdminAccess =
                 $targetUser->role === 'admin'
                 && $targetUser->is_active
                 && (
-                    $data['role'] !== 'admin'
-                    || ! (bool) $data['is_active']
+                    $newRole !== 'admin'
+                    || ! $newStatus
                 );
 
-            if ($removingAdminAccess && $activeAdmins->count() <= 1) {
+            // Prevent removing the last active administrator.
+            if ($removingAdminAccess && $activeAdminCount <= 1) {
                 throw ValidationException::withMessages([
                     'role' => 'Admin aktif terakhir tidak dapat diubah role atau dinonaktifkan.',
                 ]);
             }
 
             // Password is optional when updating a user.
-            if (empty($data['password'])) {
+            if (blank($data['password'] ?? null)) {
                 unset($data['password']);
             }
 
@@ -128,27 +131,25 @@ class UserController extends Controller
      */
     public function destroy(User $user): RedirectResponse
     {
-        if ($user->id === auth()->id()) {
-            throw ValidationException::withMessages([
-                'user' => 'Anda tidak dapat menghapus akun sendiri.',
-            ]);
-        }
-
         DB::transaction(function () use ($user) {
-            $activeAdmins = User::query()
-                ->where('role', 'admin')
-                ->where('is_active', true)
-                ->lockForUpdate()
-                ->get();
+            $activeAdminCount = $this->lockActiveAdmins();
 
             $targetUser = User::query()
                 ->lockForUpdate()
                 ->findOrFail($user->id);
 
+            // Prevent users from deleting their own account.
+            if ($targetUser->id === auth()->id()) {
+                throw ValidationException::withMessages([
+                    'user' => 'Anda tidak dapat menghapus akun sendiri.',
+                ]);
+            }
+
+            // Prevent deleting the last active administrator.
             if (
                 $targetUser->role === 'admin'
                 && $targetUser->is_active
-                && $activeAdmins->count() <= 1
+                && $activeAdminCount <= 1
             ) {
                 throw ValidationException::withMessages([
                     'user' => 'Admin aktif terakhir tidak dapat dihapus.',
@@ -161,5 +162,18 @@ class UserController extends Controller
         return redirect()
             ->route('admin.users.index')
             ->with('success', 'Pengguna berhasil dihapus.');
+    }
+
+    /**
+     * Lock active administrator records and return their count.
+     */
+    private function lockActiveAdmins(): int
+    {
+        return User::query()
+            ->where('role', 'admin')
+            ->where('is_active', true)
+            ->lockForUpdate()
+            ->pluck('id')
+            ->count();
     }
 }
