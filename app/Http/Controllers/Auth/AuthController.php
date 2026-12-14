@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\ChangePasswordRequest;
 use App\Http\Requests\Auth\LoginRequest;
+use App\Http\Requests\Auth\RegisterRequest;
+use App\Models\User;
 use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -86,6 +88,30 @@ class AuthController extends Controller
         return redirect()->intended('/');
     }
 
+    public function showRegisterForm(): View
+    {
+        return view('auth.register');
+    }
+
+    public function register(RegisterRequest $request): RedirectResponse
+    {
+        $phone = $request->validated('phone');
+
+        $user = User::create([
+            'name' => $request->validated('name'),
+            'phone' => $phone,
+            'email' => $phone.'@'.config('bakso_atmo.registration.email_placeholder'),
+            'password' => $request->validated('password'),
+            'role' => 'customer',
+            'is_active' => true,
+        ]);
+
+        Auth::login($user);
+        $request->session()->regenerate();
+
+        return redirect()->intended(route('customer.dashboard'));
+    }
+
     public function logout(Request $request): RedirectResponse
     {
         Auth::logout();
@@ -102,8 +128,7 @@ class AuthController extends Controller
     }
 
     public function updatePassword(
-        ChangePasswordRequest $request
-    ): RedirectResponse {
+        ChangePasswordRequest $request): RedirectResponse {
         $data = $request->validated();
 
         $request->user()->update([
